@@ -17,8 +17,8 @@ invites.get(
     if (!trip) throw notFound("El viaje ya no existe");
     const alreadyMember = !!req.user && trip.members.some((m) => m.user.equals(req.user!._id));
     res.json({
-      valid: !inv.acceptedAt && inv.expiresAt > new Date(),
-      email: inv.email,
+      valid: (inv.reusable || !inv.acceptedAt) && inv.expiresAt > new Date(),
+      email: inv.email ?? null,
       invitedBy: by?.name || by?.email || "Alguien",
       tripId: alreadyMember ? String(trip._id) : null,
       trip: { name: trip.name, destination: trip.destination ?? null, startDate: trip.startDate ?? null, endDate: trip.endDate ?? null },
@@ -43,8 +43,10 @@ invites.post(
       trip.members.push({ user: req.user!._id, role: "MEMBER" });
       await trip.save();
     }
-    inv.acceptedAt = new Date();
-    await inv.save();
+    if (!inv.reusable) {
+      inv.acceptedAt = new Date();
+      await inv.save();
+    }
     res.json({ tripId: String(trip._id) });
   }),
 );

@@ -75,7 +75,10 @@ const paymentSchema = new Schema(
 const inviteSchema = new Schema(
   {
     trip: { type: Schema.Types.ObjectId, ref: "Trip", required: true, index: true },
-    email: { type: String, required: true, lowercase: true },
+    /** Vacío en el link para compartir del viaje */
+    email: { type: String, lowercase: true },
+    /** true = link/código para compartir: lo usan varias personas hasta que vence o se regenera */
+    reusable: { type: Boolean, default: false },
     token: { type: String, required: true, unique: true },
     code: { type: String, required: true, unique: true },
     invitedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },

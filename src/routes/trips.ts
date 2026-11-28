@@ -15,6 +15,7 @@ trips.use(requireAuth);
 
 const webUrl = () => (process.env.WEB_URL ?? "http://localhost:3000").replace(/\/$/, "");
 const uid = (req: Request) => req.user!._id;
+const inviteUrl = (token: string) => `${webUrl()}/invitacion/${token}`;
 const nameOf = (u: { name?: string | null; email: string }) => u.name || u.email.split("@")[0];
 
 /** Busca el viaje y verifica que el usuario sea miembro. */
@@ -122,7 +123,13 @@ trips.get(
         installments: e.installments, firstInstallment: e.firstInstallment, createdAt: e.createdAt.toISOString(),
       })),
       payments: payments.map((p) => ({ id: String(p._id), fromId: String(p.from), toId: String(p.to), amountArs: p.amountArs, createdAt: p.createdAt.toISOString() })),
-      invites: invites.map((i) => ({ id: String(i._id), email: i.email, createdAt: i.createdAt.toISOString() })),
+      invites: invites
+        .filter((i) => !i.reusable)
+        .map((i) => ({ id: String(i._id), email: i.email ?? "", code: i.code, url: inviteUrl(i.token), createdAt: i.createdAt.toISOString() })),
+      shareLink: (() => {
+        const s = invites.find((i) => i.reusable);
+        return s ? { id: String(s._id), code: s.code, url: inviteUrl(s.token), expiresAt: s.expiresAt.toISOString() } : null;
+      })(),
     });
   }),
 );
@@ -232,6 +239,33 @@ trips.delete(
 
 const CODE_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const newCode = () => Array.from(randomBytes(6), (b) => CODE_ABC[b % CODE_ABC.length]).join("");
+async function uniqueCode() {
+  let code = newCode();
+  while (await Invite.exists({ code })) code = newCode();
+  return code;
+}
+
+/** Link y código para compartir (sin mail). Lo usan varias personas. Con { reset: true } se genera uno nuevo. */
+trips.post(
+  "/:id/share-link",
+  h(async (req, res) => {
+    const { trip } = await loadTrip(req, req.params.id);
+    const { reset } = z.object({ reset: z.boolean().optional() }).parse(req.body ?? {});
+    let inv = await Invite.findOne({ trip: trip._id, reusable: true, expiresAt: { $gt: new Date() } });
+    if (inv && reset) {
+      await inv.deleteOne();
+      inv = null;
+    }
+    if (!inv) {
+      await Invite.deleteMany({ trip: trip._id, reusable: true });
+      inv = await Invite.create({
+        trip: trip._id, reusable: true, token: randomBytes(24).toString("base64url"), code: await uniqueCode(),
+        invitedBy: uid(req), expiresAt: new Date(Date.now() + 30 * 864e5),
+      });
+    }
+    res.json({ id: String(inv._id), code: inv.code, url: inviteUrl(inv.token), expiresAt: inv.expiresAt.toISOString() });
+  }),
+);
 
 trips.post(
   "/:id/invites",
@@ -248,11 +282,12 @@ trips.post(
       inv.expiresAt = expiresAt;
       await inv.save();
     } else {
-      let code = newCode();
-      while (await Invite.exists({ code })) code = newCode();
-      inv = await Invite.create({ trip: trip._id, email, token: randomBytes(24).toString("base64url"), code, invitedBy: uid(req), expiresAt });
+      inv = await Invite.create({ trip: trip._id, email, token: randomBytes(24).toString("base64url"), code: await uniqueCode(), invitedBy: uid(req), expiresAt });
     }
-    await sendInvite({
+    let emailSent = true;
+    let emailError: string | undefined;
+    try {
+      await sendInvite({
       to: email,
       inviter: nameOf(req.user!),
       trip: trip.name,
@@ -262,8 +297,13 @@ trips.post(
       url: `${webUrl()}/invitacion/${inv.token}`,
       code: inv.code,
       joinUrl: `${webUrl()}/viajes`,
-    });
-    res.status(201).json({ ok: true });
+      });
+    } catch (e) {
+      emailSent = false;
+      emailError = e instanceof Error ? e.message : "No se pudo mandar el mail";
+      console.error("[invite] mail fallido:", emailError);
+    }
+    res.status(201).json({ ok: true, emailSent, emailError, code: inv.code, url: inviteUrl(inv.token) });
   }),
 );
 
