@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { Types } from "mongoose";
-import { Expense, Invite, Payment, Trip, User } from "../models/index.js";
+import { Contribution, Expense, Invite, Payment, Placement, Trip, User } from "../models/index.js";
 import { requireAuth } from "../lib/auth.js";
 import { bad, forbidden, h, notFound, oid } from "../lib/http.js";
 import { CATEGORY_KEYS } from "../lib/categories.js";
@@ -98,11 +98,13 @@ trips.get(
   "/:id",
   h(async (req, res) => {
     const { trip } = await loadTrip(req, req.params.id);
-    const [users, expenses, payments, invites] = await Promise.all([
+    const [users, expenses, payments, invites, contributions, placements] = await Promise.all([
       User.find({ _id: { $in: trip.members.map((m) => m.user) } }).lean(),
       Expense.find({ trip: trip._id }).sort({ createdAt: -1 }).lean(),
       Payment.find({ trip: trip._id }).sort({ createdAt: -1 }).lean(),
       Invite.find({ trip: trip._id, acceptedAt: null, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).lean(),
+      Contribution.find({ trip: trip._id }).sort({ date: -1, createdAt: -1 }).lean(),
+      Placement.find({ trip: trip._id }).sort({ startDate: -1, createdAt: -1 }).lean(),
     ]);
     res.json({
       id: String(trip._id),
@@ -126,6 +128,15 @@ trips.get(
       invites: invites
         .filter((i) => !i.reusable)
         .map((i) => ({ id: String(i._id), email: i.email ?? "", code: i.code, url: inviteUrl(i.token), createdAt: i.createdAt.toISOString() })),
+      contributions: contributions.map((c) => ({
+        id: String(c._id), memberId: String(c.member), amount: c.amount, currency: c.currency, rate: c.rate,
+        note: c.note ?? null, date: c.date,
+      })),
+      placements: placements.map((p) => ({
+        id: String(p._id), kind: p.kind, where: p.where ?? null, amount: p.amount, tna: p.tna ?? null,
+        startDate: p.startDate, endDate: p.endDate ?? null, finalAmount: p.finalAmount ?? null,
+        closedAt: p.closedAt ? p.closedAt.toISOString() : null,
+      })),
       shareLink: (() => {
         const s = invites.find((i) => i.reusable);
         return s ? { id: String(s._id), code: s.code, url: inviteUrl(s.token), expiresAt: s.expiresAt.toISOString() } : null;
@@ -159,7 +170,10 @@ trips.delete(
   h(async (req, res) => {
     const { trip, me } = await loadTrip(req, req.params.id);
     if (me.role !== "OWNER") throw forbidden("Solo quien creó el viaje puede borrarlo");
-    await Promise.all([Expense.deleteMany({ trip: trip._id }), Payment.deleteMany({ trip: trip._id }), Invite.deleteMany({ trip: trip._id })]);
+    await Promise.all([
+      Expense.deleteMany({ trip: trip._id }), Payment.deleteMany({ trip: trip._id }), Invite.deleteMany({ trip: trip._id }),
+      Contribution.deleteMany({ trip: trip._id }), Placement.deleteMany({ trip: trip._id }),
+    ]);
     await trip.deleteOne();
     res.json({ ok: true });
   }),
@@ -218,6 +232,93 @@ trips.delete(
   }),
 );
 
+/* ---------- pozo: aportes ---------- */
+
+const ymd = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+
+trips.post(
+  "/:id/contributions",
+  h(async (req, res) => {
+    const { trip } = await loadTrip(req, req.params.id);
+    const d = z
+      .object({
+        memberId: oid,
+        amount: z.number({ error: "Poné un monto" }).positive("El monto tiene que ser mayor a 0").max(1e11),
+        currency: z.enum(["ARS", "USD"]),
+        note: z.string().trim().max(60).optional(),
+        date: date.optional(),
+      })
+      .parse(req.body);
+    if (!trip.members.some((m) => String(m._id) === d.memberId)) throw bad("Integrante inválido");
+    const rate = d.currency === "USD" ? (await getRatesCached()).values[isRateType(trip.rateType) ? trip.rateType : "blue"] : 1;
+    const c = await Contribution.create({ trip: trip._id, member: d.memberId, amount: d.amount, currency: d.currency, rate, note: d.note || undefined, date: d.date ?? ymd(), createdBy: uid(req) });
+    res.status(201).json({ id: String(c._id) });
+  }),
+);
+
+trips.delete(
+  "/:id/contributions/:cid",
+  h(async (req, res) => {
+    const { trip } = await loadTrip(req, req.params.id);
+    const r = await Contribution.deleteOne({ _id: oid.parse(req.params.cid), trip: trip._id });
+    if (!r.deletedCount) throw notFound("Ese aporte no existe");
+    res.json({ ok: true });
+  }),
+);
+
+/* ---------- pozo: dónde está la plata ---------- */
+
+const placementBody = z.object({
+  kind: z.enum(["caucion", "fci", "plazo_fijo", "cuenta", "efectivo"]),
+  where: z.string().trim().max(40).optional(),
+  amount: z.number({ error: "Poné un monto" }).positive("El monto tiene que ser mayor a 0").max(1e11),
+  tna: z.number().min(0).max(1000).nullish(),
+  startDate: date,
+  endDate: date.nullish(),
+});
+
+trips.post(
+  "/:id/placements",
+  h(async (req, res) => {
+    const { trip } = await loadTrip(req, req.params.id);
+    const d = placementBody.parse(req.body);
+    if (d.endDate && d.endDate < d.startDate) throw bad("El vencimiento es antes del inicio");
+    const p = await Placement.create({ trip: trip._id, ...d, tna: d.tna ?? undefined, endDate: d.endDate ?? undefined, where: d.where || undefined, createdBy: uid(req) });
+    res.status(201).json({ id: String(p._id) });
+  }),
+);
+
+/** Cerrar una inversión: cuánto volvió en total (capital + intereses). */
+trips.patch(
+  "/:id/placements/:pid",
+  h(async (req, res) => {
+    const { trip } = await loadTrip(req, req.params.id);
+    const { finalAmount, reopen } = z.object({ finalAmount: z.number().nonnegative().optional(), reopen: z.boolean().optional() }).parse(req.body);
+    const p = await Placement.findOne({ _id: oid.parse(req.params.pid), trip: trip._id });
+    if (!p) throw notFound("Esa inversión no existe");
+    if (reopen) {
+      p.finalAmount = undefined;
+      p.closedAt = undefined;
+    } else {
+      if (finalAmount === undefined) throw bad("Poné cuánto volvió");
+      p.finalAmount = finalAmount;
+      p.closedAt = new Date();
+    }
+    await p.save();
+    res.json({ ok: true });
+  }),
+);
+
+trips.delete(
+  "/:id/placements/:pid",
+  h(async (req, res) => {
+    const { trip } = await loadTrip(req, req.params.id);
+    const r = await Placement.deleteOne({ _id: oid.parse(req.params.pid), trip: trip._id });
+    if (!r.deletedCount) throw notFound("Esa inversión no existe");
+    res.json({ ok: true });
+  }),
+);
+
 /* ---------- miembros e invitaciones ---------- */
 
 trips.delete(
@@ -230,7 +331,8 @@ trips.delete(
     if (target.role === "OWNER") throw bad("No se puede quitar a quien creó el viaje");
     const used = await Expense.exists({ trip: trip._id, $or: [{ payer: target._id }, { splitAmong: target._id }] });
     const paid = await Payment.exists({ trip: trip._id, $or: [{ from: target._id }, { to: target._id }] });
-    if (used || paid) throw bad("Tiene gastos o pagos cargados: borralos primero");
+    const gave = await Contribution.exists({ trip: trip._id, member: target._id });
+    if (used || paid || gave) throw bad("Tiene gastos, pagos o aportes cargados: borralos primero");
     target.deleteOne();
     await trip.save();
     res.json({ ok: true });

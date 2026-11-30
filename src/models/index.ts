@@ -97,3 +97,47 @@ export const Invite = mongoose.model("Invite", inviteSchema);
 
 export type UserDoc = InferSchemaType<typeof userSchema> & { _id: Types.ObjectId };
 export type TripDoc = InferSchemaType<typeof tripSchema> & { _id: Types.ObjectId };
+
+/* ---------- pozo: aportes e inversiones ---------- */
+
+const contributionSchema = new Schema(
+  {
+    trip: { type: Schema.Types.ObjectId, ref: "Trip", required: true, index: true },
+    /** _id del miembro que aportó */
+    member: { type: Schema.Types.ObjectId, required: true },
+    amount: { type: Number, required: true, min: 0 },
+    currency: { type: String, enum: ["ARS", "USD"], default: "ARS" },
+    /** Pesos por dólar al cargarlo (1 si es en pesos) */
+    rate: { type: Number, required: true },
+    note: { type: String, trim: true, maxlength: 60 },
+    /** Fecha del aporte, YYYY-MM-DD */
+    date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  },
+  { timestamps: true },
+);
+
+/** Dónde está la plata del pozo: una caución, un FCI, un plazo fijo, una cuenta. */
+const placementSchema = new Schema(
+  {
+    trip: { type: Schema.Types.ObjectId, ref: "Trip", required: true, index: true },
+    kind: { type: String, enum: ["caucion", "fci", "plazo_fijo", "cuenta", "efectivo"], required: true },
+    /** Dónde: IOL, Banco Nación, Mercado Pago… */
+    where: { type: String, trim: true, maxlength: 40 },
+    /** Monto en pesos que se colocó */
+    amount: { type: Number, required: true, min: 0 },
+    /** TNA en % (ej. 32.5). Para FCI es estimada. */
+    tna: { type: Number, min: 0, max: 1000 },
+    startDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+    /** Vencimiento (caución, plazo fijo) */
+    endDate: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
+    /** Al cerrarla: cuánto volvió en total */
+    finalAmount: { type: Number, min: 0 },
+    closedAt: Date,
+    createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  },
+  { timestamps: true },
+);
+
+export const Contribution = mongoose.model("Contribution", contributionSchema);
+export const Placement = mongoose.model("Placement", placementSchema);

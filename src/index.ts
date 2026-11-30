@@ -9,6 +9,7 @@ import { invites } from "./routes/invites.js";
 import { loadUser } from "./lib/auth.js";
 import { errorHandler } from "./lib/http.js";
 import { getRatesCached } from "./lib/dolar.js";
+import { getYields } from "./lib/yields.js";
 
 const app = express();
 app.set("trust proxy", 1); // Render pone un proxy adelante
@@ -23,6 +24,13 @@ app.get("/health", (_req, res) => res.json({ ok: true, db: mongoose.connection.r
 app.get("/rates", async (_req, res, next) => {
   try {
     res.set("Cache-Control", "public, max-age=300").json(await getRatesCached());
+  } catch (e) {
+    next(e);
+  }
+});
+app.get("/yields", async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=900").json(await getYields());
   } catch (e) {
     next(e);
   }
