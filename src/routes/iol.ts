@@ -35,6 +35,23 @@ async function getJson<T>(path: string, access: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** Access token fresco a partir del refresh token guardado (y lo rota). */
+async function accessFor(userId: unknown) {
+  const link = await IolLink.findOne({ user: userId });
+  if (!link) throw new HttpError(404, "No conectaste IOL");
+  let t: TokenResp;
+  try {
+    t = await token({ grant_type: "refresh_token", refresh_token: decrypt(link.refreshEnc) });
+  } catch {
+    await link.deleteOne();
+    throw new HttpError(409, "La conexión con IOL venció. Volvé a conectarla.");
+  }
+  link.refreshEnc = encrypt(t.refresh_token);
+  if (t[".refreshexpires"]) link.refreshExpires = new Date(t[".refreshexpires"]);
+  await link.save();
+  return t.access_token;
+}
+
 const mask = (u: string) => (u.length <= 3 ? "***" : `${u.slice(0, 2)}***${u.slice(-1)}`);
 
 iol.get(
@@ -76,22 +93,10 @@ type Activo = { cantidad: number; valorizado: number; gananciaPorcentaje?: numbe
 iol.get(
   "/summary",
   h(async (req, res) => {
-    const link = await IolLink.findOne({ user: req.user!._id });
-    if (!link) throw new HttpError(404, "No conectaste IOL");
-    let t: TokenResp;
-    try {
-      t = await token({ grant_type: "refresh_token", refresh_token: decrypt(link.refreshEnc) });
-    } catch {
-      await link.deleteOne();
-      throw new HttpError(409, "La conexión con IOL venció. Volvé a conectarla.");
-    }
-    link.refreshEnc = encrypt(t.refresh_token);
-    if (t[".refreshexpires"]) link.refreshExpires = new Date(t[".refreshexpires"]);
-    await link.save();
-
+    const access = await accessFor(req.user!._id);
     const [estado, porta] = await Promise.all([
-      getJson<{ cuentas: Cuenta[] }>("/api/v2/estadocuenta", t.access_token),
-      getJson<{ activos: Activo[] }>("/api/v2/portafolio/argentina", t.access_token).catch(() => ({ activos: [] as Activo[] })),
+      getJson<{ cuentas: Cuenta[] }>("/api/v2/estadocuenta", access),
+      getJson<{ activos: Activo[] }>("/api/v2/portafolio/argentina", access).catch(() => ({ activos: [] as Activo[] })),
     ]);
     const cur = (m: string) => (/dolar/i.test(m) ? "USD" : "ARS");
     res.json({
@@ -104,5 +109,72 @@ iol.get(
         cantidad: a.cantidad, valorizado: a.valorizado, ganancia: a.gananciaPorcentaje ?? null,
       })),
     });
+  }),
+);
+
+/* ---------- tasas de IOL para el planificador ---------- */
+
+type Row = Record<string, unknown>;
+const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(",", ".")) : NaN);
+const rateCache = new Map<string, { at: number; data: unknown }>();
+
+/** Plazo en días a partir de los campos que trae IOL (plazo, simbolo "CAUCION 7 DIAS", descripción…). */
+function plazoOf(r: Row) {
+  const direct = num(r.plazo ?? r.plazoDias ?? r.dias);
+  if (direct > 0) return direct;
+  const m = String(r.simbolo ?? r.descripcion ?? "").match(/(\d{1,3})\s*d/i);
+  return m ? Number(m[1]) : NaN;
+}
+
+/**
+ * Tasas desde la cuenta IOL del usuario: cauciones (colocadoras) y FCI de liquidez.
+ * Se arma a la defensiva porque la API de IOL no documenta todos los campos.
+ * Comisión de caución colocadora en IOL: hasta 1,8% anual en pesos y 0,4% en dólares (tarifario público).
+ */
+iol.get(
+  "/rates",
+  h(async (req, res) => {
+    const key = String(req.user!._id);
+    const hit = rateCache.get(key);
+    if (hit && Date.now() - hit.at < 15 * 60_000) return res.json(hit.data);
+    const access = await accessFor(req.user!._id);
+
+    const cauciones: { plazo: number; tna: number; moneda: "ARS" | "USD"; neta: number }[] = [];
+    try {
+      const r = await getJson<{ titulos?: Row[] }>("/api/v2/Cotizaciones/cauciones/argentina/Todas", access);
+      for (const t of r.titulos ?? []) {
+        const plazo = plazoOf(t);
+        const tna = num(t.ultimoPrecio ?? t.tasa ?? t.ultimaTasa ?? t.tasaTomadora);
+        if (!(plazo > 0) || !(tna > 0) || tna > 500) continue;
+        const moneda = /dolar|usd|u\$s/i.test(String(t.moneda ?? t.simbolo ?? "")) ? "USD" : "ARS";
+        cauciones.push({ plazo, tna, moneda, neta: Math.max(0, tna - (moneda === "USD" ? 0.4 : 1.8)) });
+      }
+    } catch (e) {
+      console.error("[iol] cauciones:", e);
+    }
+
+    const fci: { nombre: string; simbolo: string; tna: number; moneda: "ARS" | "USD"; rescate: string }[] = [];
+    try {
+      const list = await getJson<Row[]>("/api/v2/Titulos/FCI", access);
+      for (const f of list ?? []) {
+        const tipo = String(f.tipoFondo ?? f.tipo ?? "");
+        if (!/dinero|money|liquidez|plazo_fijo|corto/i.test(tipo)) continue;
+        const mensual = num(f.variacionMensual);
+        const anual = num(f.variacionAnual);
+        const tna = mensual > 0 ? mensual * 12 : anual > 0 ? anual : NaN;
+        if (!(tna > 0) || tna > 300) continue;
+        fci.push({
+          nombre: String(f.descripcion ?? f.simbolo ?? "FCI"), simbolo: String(f.simbolo ?? ""), tna,
+          moneda: /dolar|usd/i.test(String(f.moneda ?? "")) ? "USD" : "ARS", rescate: String(f.rescate ?? ""),
+        });
+      }
+      fci.sort((a, b) => b.tna - a.tna);
+    } catch (e) {
+      console.error("[iol] fci:", e);
+    }
+
+    const data = { updatedAt: new Date().toISOString(), cauciones: cauciones.sort((a, b) => a.plazo - b.plazo), fci: fci.slice(0, 8) };
+    rateCache.set(key, { at: Date.now(), data });
+    res.json(data);
   }),
 );
