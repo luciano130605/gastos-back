@@ -1,0 +1,30 @@
+# CD: después de que la CI pasa en main, espera el deploy y verifica que producción responda.
+# El deploy lo hacen Render / Vercel solos al ver main con los checks en verde.
+# Configurá en Settings → Secrets and variables → Actions → Variables: PROD_URL (ej. https://tu-api.onrender.com/health).
+name: CD (verificación de producción)
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event.workflow_run.conclusion == 'success' && vars.PROD_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Esperar el deploy y probar producción
+        env:
+          URL: ${{ vars.PROD_URL }}
+        run: |
+          echo "Probando $URL (hasta 10 minutos: Render gratis tarda en despertar)"
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /tmp/body -w '%{http_code}' --max-time 20 "$URL" || true)
+            if [ "$code" = "200" ]; then echo "OK ($code)"; cat /tmp/body; exit 0; fi
+            echo "intento $i: $code"; sleep 15
+          done
+          echo "Producción no respondió 200"; exit 1
