@@ -1,17 +1,25 @@
+# CI: revisa cada push a cualquier rama y cada PR. Si falla, no se puede mergear (con la protección de ramas).
 name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: ["**"]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   check:
+    name: check
     runs-on: ubuntu-latest
+    env:
+      API_URL: https://example.com
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,5 +27,10 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build
+      - name: Tipos
+        run: npm run typecheck
+      - name: Lint
+        if: hashFiles('eslint.config.mjs') != ''
+        run: npm run lint
+      - name: Build
+        run: npm run build

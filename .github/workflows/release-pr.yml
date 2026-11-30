@@ -1,0 +1,33 @@
+# Cada vez que entra algo a develop, mantiene abierto un PR "release" de develop → main con la lista de cambios.
+# Mergearlo es lo que sale a producción.
+name: PR de release a main
+
+on:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Crear o actualizar el PR develop → main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git fetch origin main
+          CHANGES=$(git log --no-merges --format='- %s' origin/main..origin/develop)
+          [ -z "$CHANGES" ] && { echo "develop no tiene cambios nuevos"; exit 0; }
+          BODY=$(printf '## Cambios que salen a producción\n\n%s\n\n---\nAl mergear, Render y Vercel despliegan `main`.' "$CHANGES")
+          NUM=$(gh pr list --base main --head develop --state open --json number -q '.[0].number')
+          if [ -n "$NUM" ]; then
+            gh pr edit "$NUM" --body "$BODY"
+          else
+            gh pr create --base main --head develop --title "release: $(date -u +%Y-%m-%d)" --body "$BODY"
+          fi

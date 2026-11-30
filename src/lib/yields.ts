@@ -8,8 +8,12 @@ const BASE = "https://api.argentinadatos.com/v1/finanzas";
 
 import { getUsdYields, type UsdYields } from "./yields-usd.js";
 
+export type Wallet = { entidad: string; moneda: string; tna: number; fecha: string };
+
 export type Yields = {
   usd: UsdYields;
+  /** Billeteras: rendimiento anual de USDC/USDT (cripto) y de pesos */
+  billeteras: { usd: Wallet[]; ars: Wallet[] };
   updatedAt: string;
   cauciones: { plazo: number; tna: number; fecha: string }[];
   fci: { nombre: string; administradora: string; tna: number; liquidacionDias: number }[];
@@ -75,8 +79,32 @@ export async function getYields(): Promise<Yields> {
     fciList = [...mm.slice(0, 6), ...iol.filter((f) => !mm.slice(0, 6).includes(f))];
   } else errors.push("fci");
 
+  const billeteras = await getWallets().catch(() => ({ usd: [], ars: [] }));
   const usd = await getUsdYields(fci.status === "fulfilled" ? fci.value.fondos : null).catch(() => ({ cauciones: [], fci: [], cuentas: [] }));
-  const data: Yields = { updatedAt: new Date().toISOString(), cauciones, fci: fciList, plazoFijo, errors, usd };
+  const data: Yields = { updatedAt: new Date().toISOString(), cauciones, fci: fciList, plazoFijo, errors, usd, billeteras };
   if (errors.length < 3) cache = { at: Date.now(), data };
   return data;
+}
+
+const NAMES: Record<string, string> = {
+  lemoncash: "Lemon", belo: "Belo", ripio: "Ripio", fiwind: "Fiwind", letsbit: "Let'sBit", nexo: "Nexo", satoshitango: "SatoshiTango",
+  lucamoney: "Luca", vesseo: "Vesseo", lunefi: "Lunefi", berry: "Berry", buenbit: "Buenbit", decrypto: "Decrypto", astropay: "AstroPay", prex: "Prex",
+};
+
+/** Rendimientos de billeteras (ArgentinaDatos /rendimientos): apy en % por moneda. */
+async function getWallets(): Promise<Yields["billeteras"]> {
+  const rows = await get<{ entidad: string; rendimientos: { moneda: string; apy: number; fecha: string }[] }[]>("/rendimientos");
+  const usd: Wallet[] = [];
+  const ars: Wallet[] = [];
+  for (const r of rows) {
+    const name = NAMES[r.entidad] ?? r.entidad.charAt(0).toUpperCase() + r.entidad.slice(1);
+    for (const x of r.rendimientos ?? []) {
+      if (!(x.apy > 0) || x.apy > 60) continue;
+      if (/^(USDC|USDT|DAI)$/.test(x.moneda)) usd.push({ entidad: name, moneda: x.moneda, tna: x.apy, fecha: x.fecha });
+      else if (x.moneda === "ARS") ars.push({ entidad: name, moneda: "ARS", tna: x.apy, fecha: x.fecha });
+    }
+  }
+  usd.sort((a, b) => b.tna - a.tna);
+  ars.sort((a, b) => b.tna - a.tna);
+  return { usd, ars };
 }
