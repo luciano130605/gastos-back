@@ -25,7 +25,7 @@ const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const INK = "#14160f";
-const LIME = "#c8f23a";
+const LIME = "#c9b8ff";
 const SOFT = "#f4f6ee";
 const MUTE = "#62665a";
 const FONT = "'Unbounded','Helvetica Neue',Helvetica,Arial,sans-serif";
@@ -137,5 +137,18 @@ export async function sendInvite(o: {
     html: shell(`Sumate con el link o con el código ${o.code}.`, inner),
     text: `${o.inviter} te invitó al viaje "${o.trip}".\n\nOpción 1, con el link: ${o.url}\nOpción 2, con el código ${o.code} en ${o.joinUrl}\n\nLa invitación vence en 14 días.`,
   });
+  if (error) throw new Error(`No se pudo mandar el mail: ${error.message}`);
+}
+
+/** Recordatorio genérico con el estilo de la app. */
+export async function sendReminder(o: { to: string; subject: string; label: string; title: string; body: string; cta: { href: string; label: string } }) {
+  const inner = `
+  <tr><td style="background:${LIME};border-radius:28px;padding:34px 30px">
+    <div style="font:600 12px ${BODY};color:${INK};opacity:.65">${esc(o.label)}</div>
+    <div style="font:800 28px/1.12 ${FONT};color:${INK};margin:8px 0 12px">${esc(o.title)}</div>
+    <div style="font:400 16px/1.55 ${BODY};color:${INK};margin-bottom:24px">${o.body}</div>
+    ${button(o.cta.href, o.cta.label)}
+  </td></tr>`;
+  const { error } = await deliver({ from: FROM, to: o.to, subject: o.subject, html: shell(o.title, inner), text: `${o.title}\n\n${o.body.replace(/<[^>]+>/g, "")}\n\n${o.cta.href}` });
   if (error) throw new Error(`No se pudo mandar el mail: ${error.message}`);
 }

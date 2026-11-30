@@ -117,7 +117,7 @@ trips.get(
       rateType: trip.rateType,
       members: trip.members.map((m) => {
         const u = users.find((x) => x._id.equals(m.user))!;
-        return { id: String(m._id), userId: String(m.user), role: m.role, name: nameOf(u), email: u.email };
+        return { id: String(m._id), userId: String(m.user), role: m.role, name: nameOf(u), email: u.email, reminderDay: m.reminderDay ?? null };
       }),
       expenses: expenses.map((e) => ({
         id: String(e._id), description: e.description, amount: e.amount, currency: e.currency, rate: e.rate,
@@ -133,7 +133,7 @@ trips.get(
         note: c.note ?? null, date: c.date,
       })),
       placements: placements.map((p) => ({
-        id: String(p._id), kind: p.kind, where: p.where ?? null, amount: p.amount, tna: p.tna ?? null,
+        id: String(p._id), kind: p.kind, currency: p.currency ?? "ARS", where: p.where ?? null, amount: p.amount, tna: p.tna ?? null,
         startDate: p.startDate, endDate: p.endDate ?? null, finalAmount: p.finalAmount ?? null,
         closedAt: p.closedAt ? p.closedAt.toISOString() : null,
       })),
@@ -232,6 +232,21 @@ trips.delete(
   }),
 );
 
+/* ---------- mis ajustes en el viaje ---------- */
+
+/** Recordatorio mensual de aporte: día del mes (1-28) o null para apagarlo. */
+trips.patch(
+  "/:id/me",
+  h(async (req, res) => {
+    const { trip, me } = await loadTrip(req, req.params.id);
+    const { reminderDay } = z.object({ reminderDay: z.number().int().min(1).max(28).nullable() }).parse(req.body);
+    me.reminderDay = reminderDay ?? undefined;
+    me.lastReminder = undefined;
+    await trip.save();
+    res.json({ ok: true });
+  }),
+);
+
 /* ---------- pozo: aportes ---------- */
 
 const ymd = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
@@ -269,7 +284,8 @@ trips.delete(
 /* ---------- pozo: dónde está la plata ---------- */
 
 const placementBody = z.object({
-  kind: z.enum(["caucion", "fci", "plazo_fijo", "cuenta", "efectivo"]),
+  kind: z.enum(["caucion", "fci", "plazo_fijo", "cuenta", "acciones", "cripto", "efectivo"]),
+  currency: z.enum(["ARS", "USD"]).default("ARS"),
   where: z.string().trim().max(40).optional(),
   amount: z.number({ error: "Poné un monto" }).positive("El monto tiene que ser mayor a 0").max(1e11),
   tna: z.number().min(0).max(1000).nullish(),

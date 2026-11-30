@@ -47,6 +47,24 @@ Sin `RESEND_API_KEY`, los mails (con el link para entrar) se imprimen en la cons
 | `EMAIL_FROM` | Remitente de un dominio verificado en Resend: `Viaje en cuentas <viajes@lucianodelapena.com>` |
 | `WEB_URL` | URL del frontend en Vercel, sin barra final |
 | `NODE_ENV` | `production` |
+| `JOB_SECRET` | Secreto para `POST /jobs/reminders`. Con el Blueprint se genera solo |
+| `IOL_ENC_KEY` | Clave para cifrar el token de IOL. Con el Blueprint se genera solo |
+
+## Recordatorios
+
+- **Aporte mensual:** cada viajero elige un día del mes y le llega un mail con cuánto le toca poner.
+- **Vencimientos:** el día anterior y el día en que vence una caución o un plazo fijo del pozo.
+
+Mientras el servidor está despierto revisa cada 30 minutos. Como Render gratis se duerme, programá un cron externo gratis (por ejemplo [cron-job.org](https://cron-job.org)) que cada hora haga:
+
+```
+POST https://TU-API.onrender.com/jobs/reminders
+x-job-secret: <JOB_SECRET>
+```
+
+## IOL (solo lectura)
+
+`POST /iol/connect` con usuario y contraseña de IOL: la contraseña se usa una vez para pedir el token y no se guarda. Se guarda el refresh token cifrado. `GET /iol/summary` devuelve saldos y tenencias. No hay endpoints que operen.
 
 ## Deploy en Render
 

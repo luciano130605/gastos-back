@@ -23,3 +23,7 @@ services:
         sync: false
       - key: WEB_URL
         sync: false
+      - key: JOB_SECRET
+        generateValue: true
+      - key: IOL_ENC_KEY
+        generateValue: true

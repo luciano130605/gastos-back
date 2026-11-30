@@ -6,7 +6,10 @@
 
 const BASE = "https://api.argentinadatos.com/v1/finanzas";
 
+import { getUsdYields, type UsdYields } from "./yields-usd.js";
+
 export type Yields = {
+  usd: UsdYields;
   updatedAt: string;
   cauciones: { plazo: number; tna: number; fecha: string }[];
   fci: { nombre: string; administradora: string; tna: number; liquidacionDias: number }[];
@@ -72,7 +75,8 @@ export async function getYields(): Promise<Yields> {
     fciList = [...mm.slice(0, 6), ...iol.filter((f) => !mm.slice(0, 6).includes(f))];
   } else errors.push("fci");
 
-  const data: Yields = { updatedAt: new Date().toISOString(), cauciones, fci: fciList, plazoFijo, errors };
+  const usd = await getUsdYields(fci.status === "fulfilled" ? fci.value.fondos : null).catch(() => ({ cauciones: [], fci: [], cuentas: [] }));
+  const data: Yields = { updatedAt: new Date().toISOString(), cauciones, fci: fciList, plazoFijo, errors, usd };
   if (errors.length < 3) cache = { at: Date.now(), data };
   return data;
 }

@@ -6,6 +6,9 @@ import cookieParser from "cookie-parser";
 import { auth, me } from "./routes/auth.js";
 import { trips } from "./routes/trips.js";
 import { invites } from "./routes/invites.js";
+import { iol } from "./routes/iol.js";
+import { jobs } from "./routes/jobs.js";
+import { runReminders } from "./lib/reminders.js";
 import { loadUser } from "./lib/auth.js";
 import { errorHandler } from "./lib/http.js";
 import { getRatesCached } from "./lib/dolar.js";
@@ -39,6 +42,8 @@ app.use("/auth", auth);
 app.use("/me", me);
 app.use("/trips", trips);
 app.use("/invites", invites);
+app.use("/iol", iol);
+app.use("/jobs", jobs);
 app.use((_req, res) => res.status(404).json({ error: "Ruta inexistente" }));
 app.use(errorHandler);
 
@@ -56,3 +61,8 @@ if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
 await mongoose.connect(uri);
 await Promise.all(mongoose.modelNames().map((n) => mongoose.model(n).syncIndexes()));
 app.listen(port, () => console.log(`API lista en :${port}`));
+
+// Recordatorios: además del cron externo, mientras el servidor está despierto revisa cada 30 min.
+const tick = () => runReminders().then((r) => r && "contributions" in r && (r.contributions || r.placements) && console.log("[reminders]", r)).catch((e) => console.error("[reminders]", e));
+setTimeout(tick, 60_000);
+setInterval(tick, 30 * 60_000);
