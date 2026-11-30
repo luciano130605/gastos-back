@@ -65,13 +65,13 @@ function button(href: string, label: string) {
   </td></tr></table>`;
 }
 
-export async function sendMagicLink(to: string, url: string) {
+export async function sendMagicLink(to: string, url: string, tripName?: string) {
   const inner = `
   <tr><td style="background:${LIME};border-radius:28px;padding:34px 30px">
     <div style="font:600 12px ${BODY};color:${INK};opacity:.65">Acceso</div>
-    <div style="font:800 30px/1.1 ${FONT};color:${INK};margin:8px 0 12px">Entrá con un toque</div>
-    <div style="font:400 16px/1.55 ${BODY};color:${INK};margin-bottom:24px">Tocá el botón y listo, sin contraseñas. El link vence en 24 horas y sirve una sola vez.</div>
-    ${button(url, "Entrar a mis viajes")}
+    <div style="font:800 30px/1.1 ${FONT};color:${INK};margin:8px 0 12px">${tripName ? `Sumate a ${esc(tripName)}` : "Entrá con un toque"}</div>
+    <div style="font:400 16px/1.55 ${BODY};color:${INK};margin-bottom:24px">Tocá el botón y listo, sin contraseñas${tripName ? ": entrás y quedás sumado al viaje" : ""}. El link vence en 24 horas y sirve una sola vez.</div>
+    ${button(url, tripName ? "Entrar y sumarme" : "Entrar a mis viajes")}
   </td></tr>
   <tr><td style="padding:14px 6px 0;font:400 12px/1.5 ${BODY};color:${MUTE};word-break:break-all">
     ¿El botón no anda? Copiá este link: <a href="${url}" style="color:${INK}">${esc(url)}</a>
@@ -79,7 +79,7 @@ export async function sendMagicLink(to: string, url: string) {
   const { error } = await deliver({
     from: FROM,
     to,
-    subject: "Tu link para entrar a Viaje en cuentas",
+    subject: tripName ? `Tu link para sumarte a "${tripName}"` : "Tu link para entrar a Viaje en cuentas",
     html: shell("Tu link para entrar, sin contraseña.", inner),
     text: `Entrá a Viaje en cuentas con este link (vence en 24 h): ${url}`,
   });

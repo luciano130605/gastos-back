@@ -15,6 +15,8 @@ const loginTokenSchema = new Schema({
   email: { type: String, required: true, lowercase: true },
   tokenHash: { type: String, required: true, unique: true },
   next: { type: String, default: "/viajes" },
+  /** Si entró desde una invitación, al validar el link se suma al viaje solo */
+  invite: String,
   expiresAt: { type: Date, required: true, index: { expires: 0 } },
 });
 
@@ -84,6 +86,8 @@ const inviteSchema = new Schema(
     /** true = link/código para compartir: lo usan varias personas hasta que vence o se regenera */
     reusable: { type: Boolean, default: false },
     token: { type: String, required: true, unique: true },
+    /** Token secreto que solo va en el mail: tocar ese link entra y suma al viaje sin pedir otro mail */
+    mailToken: { type: String, unique: true, sparse: true },
     code: { type: String, required: true, unique: true },
     invitedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     expiresAt: { type: Date, required: true },

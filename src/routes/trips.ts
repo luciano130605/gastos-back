@@ -398,9 +398,10 @@ trips.post(
     const expiresAt = new Date(Date.now() + 14 * 864e5);
     if (inv) {
       inv.expiresAt = expiresAt;
+      inv.mailToken = randomBytes(24).toString("base64url");
       await inv.save();
     } else {
-      inv = await Invite.create({ trip: trip._id, email, token: randomBytes(24).toString("base64url"), code: await uniqueCode(), invitedBy: uid(req), expiresAt });
+      inv = await Invite.create({ trip: trip._id, email, token: randomBytes(24).toString("base64url"), code: await uniqueCode(), mailToken: randomBytes(24).toString("base64url"), invitedBy: uid(req), expiresAt });
     }
     let emailSent = true;
     let emailError: string | undefined;
@@ -412,7 +413,8 @@ trips.post(
       destination: trip.destination,
       startDate: trip.startDate ? new Date(`${trip.startDate}T00:00:00Z`) : null,
       endDate: trip.endDate ? new Date(`${trip.endDate}T00:00:00Z`) : null,
-      url: `${webUrl()}/invitacion/${inv.token}`,
+      // El link del mail usa un token propio (no el que se ve en la app): con un toque entra y se suma.
+      url: `${webUrl()}/api/auth/invite?t=${inv.mailToken}`,
       code: inv.code,
       joinUrl: `${webUrl()}/viajes`,
       });
