@@ -74,3 +74,7 @@ x-job-secret: <JOB_SECRET>
 4. Probá `https://TU-API.onrender.com/health` → `{"ok":true,"db":true}`.
 
 > En el plan gratis, Render apaga el servicio tras 15 minutos sin uso y el primer pedido tarda unos 50 segundos.
+
+## Ramas y cómo contribuir
+
+`main` es producción (se despliega solo), `develop` es integración y cada cambio va en su rama (`feat/…`, `fix/…`, `chore/…`) con PR hacia `develop`. Commits con Conventional Commits. Detalle en [CONTRIBUTING.md](CONTRIBUTING.md) y cambios en [CHANGELOG.md](CHANGELOG.md).
