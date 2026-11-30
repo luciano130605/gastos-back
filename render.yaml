@@ -8,6 +8,9 @@ services:
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /health
+    branch: main
+    # Despliega main solo cuando los checks de GitHub (CI) pasan
+    autoDeployTrigger: checksPass
     envVars:
       - key: NODE_ENV
         value: production

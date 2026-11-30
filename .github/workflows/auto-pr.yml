@@ -1,0 +1,34 @@
+# Cada rama feat/fix/chore/refactor/docs abre sola su PR hacia develop (si todavía no existe).
+# Requiere: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
+name: PR automático a develop
+
+on:
+  push:
+    branches: ["feat/**", "fix/**", "chore/**", "refactor/**", "docs/**"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Abrir PR si no hay uno
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number -q '.[].number')" ]; then
+            echo "Ya hay un PR abierto para $BRANCH"; exit 0
+          fi
+          # Título: el primer commit de la rama que no está en develop (ya viene en formato feat:/fix:)
+          git fetch origin develop
+          TITLE=$(git log --reverse --format=%s origin/develop..HEAD | head -n1)
+          [ -z "$TITLE" ] && TITLE="${BRANCH%%/*}: ${BRANCH#*/}"
+          BODY=$(printf '## Qué cambia\n\n%s\n\n## Commits\n\n%s\n\n---\nPR abierto automáticamente. Completá cómo probarlo antes de mergear.' \
+            "$(git log -1 --format=%b HEAD)" "$(git log --format='- %s' origin/develop..HEAD)")
+          gh pr create --base develop --head "$BRANCH" --title "$TITLE" --body "$BODY"
